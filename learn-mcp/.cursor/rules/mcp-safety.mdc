@@ -1,0 +1,14 @@
+---
+description: Standing rules for building the incident-response MCP server
+alwaysApply: true
+---
+- Python 3.11+, official `mcp` SDK pinned `mcp[cli]<2`, using FastMCP.
+- Read-only tools by default. Write tools need a precondition, a dry-run preview, a single-use approval token and a cooldown.
+- Validate inputs with Literal types (allowlists). Cap every numeric input.
+- Return errors as data with a next step for the agent. Never return stack traces.
+- Redact secrets before returning output. Flag truncation. Mark log content as untrusted data.
+- Audit every call, including refusals, to a JSONL file. Never write to stdout (it is the stdio protocol channel). Never log credentials.
+- Never expose shell access, delete, config edits, docker socket access or scale-to-zero.
+- Always provide an escalate_to_human tool.
+- Propose a plan and wait for approval before editing files. Build one tool at a time.
+- After each change, run it and show evidence.

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "incident-tools": {
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "args": ["${workspaceFolder}/mcp_server/server.py"],
+      "env": {
+        "SERVICE_ADMIN_KEY": "dev-admin-key",
+        "AUDIT_FILE": "${workspaceFolder}/audit.jsonl",
+        "ESCALATION_FILE": "${workspaceFolder}/escalations.jsonl"
+      }
+    }
+  }
+}

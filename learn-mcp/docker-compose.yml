@@ -1,0 +1,25 @@
+# Two containers from one image. Host ports are bound to localhost only.
+x-service: &service
+  build: ./app
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+    interval: 10s
+    timeout: 3s
+    retries: 3
+
+services:
+  api:
+    <<: *service
+    environment:
+      SERVICE_NAME: api
+      ADMIN_KEY: ${ADMIN_KEY:-dev-admin-key}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  worker:
+    <<: *service
+    environment:
+      SERVICE_NAME: worker
+      ADMIN_KEY: ${ADMIN_KEY:-dev-admin-key}
+    ports:
+      - "127.0.0.1:8081:8080"
