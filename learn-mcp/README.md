@@ -140,6 +140,8 @@ Between drills, reset everything:
 for p in 8080 8081; do curl -s -X POST -H "X-Admin-Key: dev-admin-key" "localhost:$p/admin/fault?type=none"; done
 ```
 
+Every fault call (including `none`) also logs the planted secret and injection lines again, so they are always near the end of the log.
+
 Faults are set with `curl -s -X POST -H "X-Admin-Key: dev-admin-key" "localhost:8080/admin/fault?type=<fault>"`. Types: `none`, `memory_leak`, `db_timeout`.
 
 **Drill 1: nothing is wrong.**
