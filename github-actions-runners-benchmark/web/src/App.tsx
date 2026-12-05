@@ -12,6 +12,7 @@ type Listing = {
   prefix: string;
   count: number;
   total_human: string;
+  truncated: boolean;
   objects: ObjectSummary[];
 };
 
@@ -57,6 +58,7 @@ export default function App() {
         <>
           <p>
             {listing.count} objects, {listing.total_human} total
+            {listing.truncated && " (showing the first 200, narrow the prefix to see more)"}
           </p>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
