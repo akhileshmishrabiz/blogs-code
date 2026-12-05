@@ -1,0 +1,27 @@
+[package]
+name = "s3-browser"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# A deliberately realistic dependency tree: the AWS SDK, an async runtime,
+# an HTTP framework and TLS. This is what makes the build CPU-heavy, which is
+# exactly what we want for a runner benchmark.
+[dependencies]
+aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-s3 = "1"
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[profile.release]
+lto = "thin"
+strip = true

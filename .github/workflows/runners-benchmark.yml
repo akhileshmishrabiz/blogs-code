@@ -1,0 +1,198 @@
+# Benchmark: GitHub-hosted runners vs Avrea runners on the same commit.
+#
+# Every job runs twice in parallel, once per runner label, so both sides
+# build exactly the same code. The `report` job turns the timings into a
+# markdown table on the run's summary page.
+#
+#   cold run  -> cache: false  (no actions/cache, no Docker layer cache)
+#   warm run  -> cache: true   (run it twice; the first run fills the caches)
+#
+# See github-actions-runners-benchmark/README.md for the full method.
+
+name: Runners benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      cache:
+        description: "Use caches (unticked = cold run)"
+        type: boolean
+        default: false
+      github_runner:
+        description: "GitHub-hosted runner label (ubuntu-latest is 4 vCPU / 16 GB on public repos)"
+        type: string
+        default: ubuntu-latest
+      avrea_runner:
+        description: "Avrea runner label (match the GitHub size)"
+        type: string
+        default: avrea-ubuntu-latest-4-vcpu
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runners-benchmark
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+    working-directory: github-actions-runners-benchmark
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # CPU-bound: compiling the AWS SDK, tokio and axum.
+  api:
+    name: api (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ${{ inputs.github_runner }}
+          - ${{ inputs.avrea_runner }}
+    defaults:
+      run:
+        working-directory: github-actions-runners-benchmark/api
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Show runner
+        run: |
+          echo "CPU: $(lscpu | sed -n 's/^Model name:[[:space:]]*//p')"
+          echo "vCPUs: $(nproc)"
+          free -h
+          df -h .
+          rustc -V
+          cargo -V
+
+      - name: Cargo cache
+        if: inputs.cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            github-actions-runners-benchmark/api/target/
+          key: cargo-${{ matrix.runner }}-${{ hashFiles('github-actions-runners-benchmark/api/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ matrix.runner }}-
+
+      - name: cargo fetch
+        run: cargo fetch --locked
+
+      - name: cargo build --release
+        run: cargo build --release --locked
+
+      - name: cargo test
+        run: cargo test --release --locked
+
+  # Disk-bound: npm ci writes thousands of small files.
+  web:
+    name: web (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ${{ inputs.github_runner }}
+          - ${{ inputs.avrea_runner }}
+    defaults:
+      run:
+        working-directory: github-actions-runners-benchmark/web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: ${{ inputs.cache && 'npm' || '' }}
+          package-manager-cache: ${{ inputs.cache }}
+          cache-dependency-path: github-actions-runners-benchmark/web/package-lock.json
+
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+
+      - name: npm run build
+        run: npm run build
+
+  # Everything at once: multi-stage Docker build of UI + API.
+  image:
+    name: image (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ${{ inputs.github_runner }}
+          - ${{ inputs.avrea_runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      # Same BuildKit gha backend on both sides. On Avrea, url_v2 points it at
+      # the colocated cache instead of GitHub's remote storage.
+      - name: Pick Docker cache backend
+        id: dockercache
+        env:
+          USE_CACHE: ${{ inputs.cache }}
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          case "$RUNNER_LABEL" in
+            avrea-*) backend="type=gha,url_v2=https://cache.avrea.com/,scope=s3-browser" ;;
+            *)       backend="type=gha,scope=s3-browser" ;;
+          esac
+          if [ "$USE_CACHE" = "true" ]; then
+            echo "from=$backend" >> "$GITHUB_OUTPUT"
+            echo "to=$backend,mode=max" >> "$GITHUB_OUTPUT"
+            echo "Docker cache: $backend"
+          else
+            echo "Docker cache: disabled (cold run)"
+          fi
+
+      - name: docker build
+        uses: docker/build-push-action@v7
+        with:
+          context: github-actions-runners-benchmark
+          push: false
+          outputs: type=cacheonly
+          tags: s3-browser:bench
+          no-cache: ${{ !inputs.cache }}
+          cache-from: ${{ steps.dockercache.outputs.from }}
+          cache-to: ${{ steps.dockercache.outputs.to }}
+
+  report:
+    name: report
+    needs: [api, web, image]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: github-actions-runners-benchmark/scripts
+
+      - name: Timing table
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: ${{ inputs.github_runner }}
+          CANDIDATE: ${{ inputs.avrea_runner }}
+          CACHE_LABEL: ${{ inputs.cache && 'cache on' || 'cache off' }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" > jobs.json
+          python3 scripts/timing_report.py jobs.json \
+            --baseline "$BASELINE" \
+            --candidate "$CANDIDATE" \
+            --title "$CACHE_LABEL, commit ${GITHUB_SHA::7}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
