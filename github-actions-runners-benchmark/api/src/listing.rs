@@ -18,6 +18,8 @@ pub struct Listing {
     pub count: usize,
     pub total_bytes: u64,
     pub total_human: String,
+    /// True when S3 had more objects than we returned (we cap at 200).
+    pub truncated: bool,
     pub objects: Vec<ObjectSummary>,
 }
 
@@ -46,7 +48,12 @@ pub fn object(key: impl Into<String>, size: u64, last_modified: Option<String>) 
 }
 
 /// Build the response, largest objects first so the expensive stuff is on top.
-pub fn build_listing(bucket: &str, prefix: &str, mut objects: Vec<ObjectSummary>) -> Listing {
+pub fn build_listing(
+    bucket: &str,
+    prefix: &str,
+    truncated: bool,
+    mut objects: Vec<ObjectSummary>,
+) -> Listing {
     objects.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.key.cmp(&b.key)));
     let total_bytes = objects.iter().map(|o| o.size).sum();
     Listing {
@@ -55,6 +62,7 @@ pub fn build_listing(bucket: &str, prefix: &str, mut objects: Vec<ObjectSummary>
         count: objects.len(),
         total_bytes,
         total_human: human_bytes(total_bytes),
+        truncated,
         objects,
     }
 }
@@ -77,7 +85,12 @@ mod tests {
         let listing = build_listing(
             "logs",
             "2026/",
-            vec![object("a.log", 10, None), object("b.log", 4096, None), object("c.log", 10, None)],
+            false,
+            vec![
+                object("a.log", 10, None),
+                object("b.log", 4096, None),
+                object("c.log", 10, None),
+            ],
         );
         assert_eq!(listing.count, 3);
         assert_eq!(listing.total_bytes, 4116);
@@ -88,8 +101,15 @@ mod tests {
 
     #[test]
     fn empty_listing() {
-        let listing = build_listing("empty", "", vec![]);
+        let listing = build_listing("empty", "", false, vec![]);
         assert_eq!(listing.count, 0);
         assert_eq!(listing.total_human, "0 B");
+        assert!(!listing.truncated);
+    }
+
+    #[test]
+    fn reports_truncated_listings() {
+        let listing = build_listing("big", "", true, vec![object("a", 1, None)]);
+        assert!(listing.truncated);
     }
 }

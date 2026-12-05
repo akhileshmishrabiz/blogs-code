@@ -100,7 +100,14 @@ async fn list_objects(
                     )
                 })
                 .collect();
-            Json(listing::build_listing(&bucket, &params.prefix, objects)).into_response()
+            let truncated = output.is_truncated().unwrap_or(false);
+            Json(listing::build_listing(
+                &bucket,
+                &params.prefix,
+                truncated,
+                objects,
+            ))
+            .into_response()
         }
         Err(err) => {
             tracing::warn!(bucket, error = ?err, "list_objects_v2 failed");
